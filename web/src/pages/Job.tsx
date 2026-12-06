@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { useAccount, useReadContract, useReadContracts } from "wagmi";
-import { type SwarmManifest, swarmMarketAbi, TaskStatus } from "@grid/shared";
+import { gpuNeedsText, type SwarmManifest, swarmMarketAbi, TaskStatus } from "@grid/shared";
 import { Button, ErrorText, Stat, Status, type Tone } from "../components/ui";
 import { useDeployment } from "../contracts";
 import { fmtEth, shortAddr } from "../lib/format";
@@ -112,6 +112,12 @@ export function JobPage({ id }: { id: bigint }) {
           {manifest.image}
           <span className="mx-2 text-line">/</span>
           {manifest.command}
+          {gpuNeedsText(manifest) && (
+            <>
+              <span className="mx-2 text-line">/</span>
+              runs on {gpuNeedsText(manifest)}
+            </>
+          )}
         </p>
       )}
 

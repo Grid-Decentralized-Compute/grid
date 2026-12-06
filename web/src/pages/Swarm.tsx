@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { parseEther, parseEventLogs, toBytes } from "viem";
 import { useAccount, useReadContract } from "wagmi";
-import { encodeManifest, MAX_MANIFEST_BYTES, SWARM_RUNS, type SwarmManifest, swarmMarketAbi } from "@grid/shared";
+import { encodeManifest, isGpuModelName, MAX_MANIFEST_BYTES, SWARM_RUNS, type SwarmManifest, swarmMarketAbi } from "@grid/shared";
 import { Button, ErrorText, Input, linkClass, Status, type Tone } from "../components/ui";
 import { useDeployment } from "../contracts";
 import { fmtEth } from "../lib/format";
@@ -35,6 +35,8 @@ function PostJob() {
   const [price, setPrice] = useState("0.0001");
   const [lease, setLease] = useState("10");
   const [gpu, setGpu] = useState(false);
+  const [gpuModel, setGpuModel] = useState("");
+  const [minVram, setMinVram] = useState("");
   const [problem, setProblem] = useState<string | null>(null);
 
   const tasks = inputs.split("\n").filter((line) => line.trim() !== "");
@@ -45,7 +47,18 @@ function PostJob() {
     priceWei = 0n;
   }
   const deposit = priceWei * BigInt(tasks.length) * BigInt(SWARM_RUNS);
-  const manifest: SwarmManifest = { v: 1, image: image.trim(), command: command.trim(), gpu, tasks };
+  // The model and the memory only count while "Needs a GPU" is ticked.
+  const wantedModel = gpu ? gpuModel.trim() : "";
+  const wantedVram = gpu ? Math.floor(Number(minVram) || 0) : 0;
+  const manifest: SwarmManifest = {
+    v: 1,
+    image: image.trim(),
+    command: command.trim(),
+    gpu,
+    ...(wantedModel ? { gpuModel: wantedModel } : {}),
+    ...(wantedVram > 0 ? { minVramGb: wantedVram } : {}),
+    tasks,
+  };
   const manifestBytes = toBytes(JSON.stringify(manifest)).length;
   const leaseMinutes = Math.min(1440, Math.max(1, Math.floor(Number(lease) || 0)));
 
@@ -56,6 +69,8 @@ function PostJob() {
     if (!manifest.image || !manifest.command) return setProblem("Give the job a container image and a command.");
     if (tasks.length === 0) return setProblem("Add at least one input, one per line.");
     if (priceWei === 0n) return setProblem("Set a price per run above zero.");
+    if (wantedModel && !isGpuModelName(wantedModel)) return setProblem('Write the GPU model as the market shows it, for example "RTX 5090".');
+    if (wantedVram > 4096) return setProblem("The GPU memory is in GB, for example 24.");
     if (manifestBytes > MAX_MANIFEST_BYTES) {
       return setProblem(`The job description is ${Math.ceil(manifestBytes / 1024)} KB; the limit is 64 KB.`);
     }
@@ -158,6 +173,35 @@ function PostJob() {
             <input type="checkbox" checked={gpu} onChange={(e) => setGpu(e.target.checked)} className="accent-steel" />
             Needs a GPU
           </label>
+          {gpu && (
+            <>
+              <label className="flex items-center gap-2">
+                GPU model
+                <Input
+                  value={gpuModel}
+                  onChange={(e) => setGpuModel(e.target.value)}
+                  placeholder="any"
+                  maxLength={40}
+                  className="w-28"
+                  aria-label="GPU model, for example RTX 5090"
+                />
+              </label>
+              <label className="flex items-center gap-2">
+                at least
+                <Input
+                  type="number"
+                  min={1}
+                  max={4096}
+                  value={minVram}
+                  onChange={(e) => setMinVram(e.target.value)}
+                  placeholder="any"
+                  className="w-16"
+                  aria-label="Least GPU memory in GB"
+                />
+                GB of GPU memory
+              </label>
+            </>
+          )}
         </div>
       </div>
 

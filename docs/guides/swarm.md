@@ -31,5 +31,6 @@ Every finished task has a receipt at `gridcompute.net/receipt/<job>/<task>`: the
 * **Self-contained.** Task containers have no network unless the host allows it. Put what a task needs in the image or the input.
 * **Public.** The job description, including every input, is published on-chain. Outputs can be fetched by anyone who knows the job.
 * **Small outputs.** A task's output is kept up to 1 MB.
+* **Named hardware for GPU work.** A job can ask for one GPU model, a minimum of GPU memory, or both. Every host with that card becomes the pool for the job, and both replicas of a task run on the same kind of card, so their outputs match.
 
 The full format is in [Swarm manifest](../reference/manifest.md).

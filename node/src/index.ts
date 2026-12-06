@@ -111,7 +111,7 @@ async function main() {
   // Swarm work stops the moment a direct rental starts on this machine: the renter comes first.
   const rentalStarted = async () => activeOf(await chain.getMachine(machineId)) !== null;
   const swarm = config.swarm
-    ? new SwarmWorker(config, chain, sessions.mode === "docker", hardware.gpuCount > 0, rentalStarted)
+    ? new SwarmWorker(config, chain, sessions.mode === "docker", hardware, rentalStarted)
     : null;
   if (swarm) {
     await swarm.sweep();

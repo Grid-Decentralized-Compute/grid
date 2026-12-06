@@ -138,6 +138,8 @@ Options for `grid run`:
 | --- | --- | --- |
 | `--tasks <file or ->` | required | One task per line, or a JSON array of strings; `-` reads standard input. Blank lines are skipped |
 | `--gpu` | off | Tasks need a GPU |
+| `--gpu-model <name>` | any | Run only on this GPU model, as `grid gpus` shows it: `"RTX 5090"` |
+| `--min-vram <gb>` | any | Run only on GPUs with at least this much memory |
 | `--price <eth>` | `0.001` | ETH paid to a host per accepted run. The deposit is three runs per task |
 | `--lease <minutes>` | `10` | How long a host may hold a task before it is handed to another |
 | `--wait <minutes>` | `10` | How long to wait; `0` posts the job and returns. At most 120 |

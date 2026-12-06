@@ -154,13 +154,18 @@ export function isPrivateHost(host: string): boolean {
 export function gpuModel(meta: MachineMetadata | null): string {
   if (!meta) return "Unknown";
   if (meta.gpuCount === 0 || !meta.gpu.trim()) return "CPU only";
-  const name = meta.gpu
+  return gpuModelName(meta.gpu);
+}
+
+/** The same shortening for a GPU name on its own, as nvidia-smi prints it or as a person types it. */
+export function gpuModelName(gpu: string): string {
+  const name = gpu
     .replace(/^(NVIDIA|AMD|Intel)\s+/i, "")
     .replace(/^(GeForce|Radeon)\s+/i, "")
     .replace(/[-\s](SXM\d*|PCIe|NVL|HBM\d*e?|\d+\s?GB)\b.*$/i, "")
     .replace(/\s+/g, " ")
     .trim();
-  return name || meta.gpu.trim();
+  return name || gpu.trim();
 }
 
 /** Loopback addresses may use plain http (local development). */
@@ -310,9 +315,46 @@ export type SwarmManifest = {
   command: string;
   /** Ask for a GPU (hosts without one skip the job). */
   gpu?: boolean;
+  /**
+   * Run only on this GPU model, named as the market shows it: "RTX 5090", "A100". Two cards of one model
+   * are the surest way to get the same bytes from both replicas of a task. Implies `gpu`.
+   */
+  gpuModel?: string;
+  /** Run only on GPUs with at least this much memory, in GB. Implies `gpu`. */
+  minVramGb?: number;
   /** One input per task. */
   tasks: string[];
 };
+
+/** What a job may ask of a host's GPU. */
+export type GpuNeeds = Pick<SwarmManifest, "gpu" | "gpuModel" | "minVramGb">;
+
+/** A GPU model a job may name: letters, digits, spaces and . _ + -, at most 40 characters. */
+export const isGpuModelName = (name: string) => /^[A-Za-z0-9][A-Za-z0-9 ._+-]{0,39}$/.test(name);
+export const MAX_MIN_VRAM_GB = 4096;
+
+/** Models compare without case, spaces, dashes or the maker's name: "rtx-5090" is "NVIDIA GeForce RTX 5090". */
+const gpuModelKey = (name: string) => gpuModelName(name).toLowerCase().replace(/[\s._-]+/g, "");
+export const sameGpuModel = (a: string, b: string) => gpuModelKey(a) === gpuModelKey(b);
+
+export const jobNeedsGpu = (job: GpuNeeds) => job.gpu === true || !!job.gpuModel || !!job.minVramGb;
+
+/** Whether a machine with this GPU may run the job. `gpu` is the card's name, as in a listing. */
+export function gpuFitsJob(job: GpuNeeds, host: { gpu: string; vramGb: number; gpuCount: number }): boolean {
+  if (!jobNeedsGpu(job)) return true;
+  if (host.gpuCount === 0) return false;
+  if (job.gpuModel && !sameGpuModel(job.gpuModel, host.gpu)) return false;
+  if (job.minVramGb && host.vramGb < job.minVramGb) return false;
+  return true;
+}
+
+/** The GPU a job asks for, in words: "RTX 5090 with 24 GB or more", "a GPU", or null when it needs none. */
+export function gpuNeedsText(job: GpuNeeds): string | null {
+  if (!jobNeedsGpu(job)) return null;
+  const memory = job.minVramGb ? `${job.minVramGb} GB or more` : "";
+  if (job.gpuModel) return memory ? `${job.gpuModel} with ${memory}` : job.gpuModel;
+  return memory ? `a GPU with ${memory}` : "a GPU";
+}
 
 export const encodeManifest = (manifest: SwarmManifest): `0x${string}` => stringToHex(JSON.stringify(manifest));
 
@@ -326,7 +368,27 @@ export function parseManifest(hex: `0x${string}`): SwarmManifest | null {
       Array.isArray(v.tasks) &&
       v.tasks.every((t: unknown) => typeof t === "string")
     ) {
-      return { v: 1, image: v.image, command: v.command, gpu: v.gpu === true, tasks: v.tasks };
+      // A requirement this version cannot read makes the whole manifest unreadable: better to leave the
+      // job to others than to run it on hardware its renter did not ask for.
+      let model: string | undefined;
+      if (v.gpuModel !== undefined) {
+        if (typeof v.gpuModel !== "string" || !isGpuModelName(v.gpuModel.trim())) return null;
+        model = v.gpuModel.trim();
+      }
+      let vram: number | undefined;
+      if (v.minVramGb !== undefined) {
+        if (typeof v.minVramGb !== "number" || !(v.minVramGb >= 1 && v.minVramGb <= MAX_MIN_VRAM_GB)) return null;
+        vram = v.minVramGb;
+      }
+      return {
+        v: 1,
+        image: v.image,
+        command: v.command,
+        gpu: v.gpu === true || model !== undefined || vram !== undefined,
+        ...(model !== undefined ? { gpuModel: model } : {}),
+        ...(vram !== undefined ? { minVramGb: vram } : {}),
+        tasks: v.tasks,
+      };
     }
   } catch {
     // not a manifest this version understands

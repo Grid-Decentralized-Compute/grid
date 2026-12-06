@@ -34,6 +34,8 @@ inputs are public: never put secrets in them.
   --command <command>  shell command run for every task: it reads the task on stdin, writes the result to stdout
   --tasks <file|->     one task per line, or a JSON array of strings; - reads standard input
   --gpu                tasks need a GPU
+  --gpu-model <name>   run only on this GPU model, as grid gpus shows it: "RTX 5090"
+  --min-vram <gb>      run only on GPUs with at least this much memory
   --price <eth>        ETH paid to a host per accepted run (default 0.001)
   --lease <minutes>    how long a host may hold a task before it is handed to another (default 10)
   --wait <minutes>     how long to wait before leaving the job running (default 10, at most 120)
@@ -52,7 +54,7 @@ GRID_AGENT_MAX_TOTAL, GRID_CHAIN_ID, GRID_RPC_URL, GRID_SITE_URL.`;
 class UsageError extends Error {}
 
 const FLAGS: Record<string, string[]> = {
-  run: ["image", "command", "tasks", "gpu", "price", "lease", "wait", "out", "json"],
+  run: ["image", "command", "tasks", "gpu", "gpu-model", "min-vram", "price", "lease", "wait", "out", "json"],
   status: ["json"],
   results: ["out", "json"],
   stop: ["json"],
@@ -201,6 +203,8 @@ async function main(argv: string[]): Promise<number> {
       command: { type: "string" },
       tasks: { type: "string" },
       gpu: { type: "boolean" },
+      "gpu-model": { type: "string" },
+      "min-vram": { type: "string" },
       price: { type: "string" },
       lease: { type: "string" },
       wait: { type: "string" },
@@ -302,6 +306,8 @@ async function main(argv: string[]): Promise<number> {
         command: values.command,
         tasks: await readTasks(values.tasks),
         gpu: values.gpu === true,
+        gpuModel: values["gpu-model"],
+        minVramGb: values["min-vram"] === undefined ? undefined : number("min-vram", values["min-vram"], 1, 1, 4096),
         pricePerRunEth: price,
         leaseMinutes: number("lease", values.lease, 10, 1, 1440),
       };

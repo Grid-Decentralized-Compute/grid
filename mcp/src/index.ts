@@ -168,6 +168,12 @@ const jobShape = {
   command: z.string().min(1).describe("Shell command run in the container for every task"),
   tasks: z.array(z.string()).min(1).max(10000).describe("One input per task"),
   gpu: z.boolean().default(false).describe("Whether tasks need a GPU"),
+  gpuModel: z
+    .string()
+    .max(40)
+    .optional()
+    .describe('Run only on this GPU model, named as find_gpus shows it, e.g. "RTX 5090". Use it for GPU maths: two cards of one model are the surest way to get identical output from both hosts'),
+  minVramGb: z.number().min(1).max(4096).optional().describe("Run only on GPUs with at least this much memory, in GB"),
   pricePerRunEth: ethAmount("ETH paid to a host per accepted run"),
   leaseMinutes: z.number().min(1).max(1440).default(10).describe("How long a host may hold a task before it is handed to another"),
 };

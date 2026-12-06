@@ -5,6 +5,9 @@ import {
   costSoFar,
   deployments,
   encodeManifest,
+  gpuFitsJob,
+  gpuNeedsText,
+  isGpuModelName,
   gpuModel,
   gridMarketAbi,
   knownHostsLine,
@@ -114,7 +117,18 @@ const ALLOWANCE_REFUSALS = (target: Address): Record<string, string> => ({
 });
 
 /** A swarm job as it is posted. */
-export type JobInput = { image: string; command: string; tasks: string[]; gpu: boolean; pricePerRunEth: string; leaseMinutes: number };
+export type JobInput = {
+  image: string;
+  command: string;
+  tasks: string[];
+  gpu: boolean;
+  /** Run only on this GPU model, e.g. "RTX 5090". */
+  gpuModel?: string;
+  /** Run only on GPUs with at least this much memory. */
+  minVramGb?: number;
+  pricePerRunEth: string;
+  leaseMinutes: number;
+};
 export type JobStatus = Awaited<ReturnType<Grid["jobStatus"]>>;
 
 /** Resolves after `ms`, or as soon as `signal` aborts. */
@@ -671,7 +685,36 @@ export class Grid {
     this.me();
     const swarm = this.swarmAddress();
     if (job.tasks.length === 0) throw new GridError("A job needs at least one task.");
-    const manifest: SwarmManifest = { v: 1, image: job.image, command: job.command, gpu: job.gpu, tasks: job.tasks };
+    const gpuModelWanted = job.gpuModel?.trim() || undefined;
+    if (gpuModelWanted && !isGpuModelName(gpuModelWanted)) {
+      throw new GridError('A GPU model is a name such as "RTX 5090": letters, digits, spaces and . _ + -, at most 40 characters.');
+    }
+    const manifest: SwarmManifest = {
+      v: 1,
+      image: job.image,
+      command: job.command,
+      gpu: job.gpu || !!gpuModelWanted || !!job.minVramGb,
+      ...(gpuModelWanted ? { gpuModel: gpuModelWanted } : {}),
+      ...(job.minVramGb ? { minVramGb: job.minVramGb } : {}),
+      tasks: job.tasks,
+    };
+    // A job that names its hardware is only posted when two listed machines fit it: every task needs two
+    // different hosts, and a job nobody can run would hold its deposit until it is stopped.
+    if (manifest.gpuModel || manifest.minVramGb) {
+      const listed = await this.machines().catch(() => null);
+      if (listed) {
+        const fits = listed.filter((m) => gpuFitsJob(manifest, m));
+        if (fits.length < 2) {
+          const onOffer = gpuIndex(listed.filter((m) => m.gpuCount > 0))
+            .map((g) => `${g.model} (${g.vramGb} GB) x${g.machines}`)
+            .join(", ");
+          throw new GridError(
+            `${fits.length === 0 ? "No listed machine has" : "Only one listed machine has"} ${gpuNeedsText(manifest)}, and every task needs two hosts. ` +
+              (onOffer ? `On the network now: ${onOffer}.` : "No GPU machine is listed right now."),
+          );
+        }
+      }
+    }
     const encoded = encodeManifest(manifest);
     if ((encoded.length - 2) / 2 > MAX_MANIFEST_BYTES) throw new GridError(`The job is larger than ${MAX_MANIFEST_BYTES / 1024} KB; split it into several jobs.`);
     const price = parseEther(job.pricePerRunEth);
@@ -692,6 +735,7 @@ export class Grid {
       jobId: posted.args.jobId.toString(),
       tasks: job.tasks.length,
       depositEth: eth(deposit),
+      runsOn: gpuNeedsText(manifest) ?? "any machine",
       tx,
       note: `The deposit covers ${SWARM_RUNS} runs per task (two replicas and a tie-break). Unused runs come back when the job is closed.`,
       next: "Poll swarm_job_status; when tasks are done, read them with swarm_results.",

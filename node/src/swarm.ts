@@ -4,6 +4,9 @@ import { mkdirSync, readdirSync, readFileSync, rmSync, statfsSync, statSync, wri
 import { join } from "node:path";
 import { type Address, formatEther, keccak256, parseEventLogs, toBytes, zeroHash } from "viem";
 import {
+  gpuFitsJob,
+  gpuNeedsText,
+  jobNeedsGpu,
   MAX_OUTPUT_BYTES,
   parseManifest,
   PROTOCOL_FEE_BPS,
@@ -63,6 +66,8 @@ export class SwarmWorker {
   private readonly resultsDir: string;
   private warnedBond = false;
   private readonly underpaid = new Set<bigint>();
+  /** Jobs that ask for a GPU this machine does not have, so each is mentioned in the log once. */
+  private readonly unfit = new Set<bigint>();
   /** The swarm minimum price while the machine sits idle (GRID_AUTO_PRICE): it drops until a task is claimed. */
   private readonly idle: IdlePrice;
   private loggedMinPrice: bigint;
@@ -73,7 +78,8 @@ export class SwarmWorker {
     private readonly config: Config,
     private readonly chain: Chain,
     private readonly docker: boolean,
-    private readonly hasGpu: boolean,
+    /** This host's GPU, as it is listed: jobs may ask for a model or a minimum of memory. */
+    private readonly hardware: { gpu: string; vramGb: number; gpuCount: number },
     /** True when a direct rental has started: swarm work stops at once, the renter comes first. */
     private readonly shouldYield: () => Promise<boolean> = async () => false,
   ) {
@@ -353,7 +359,14 @@ export class SwarmWorker {
         continue;
       }
       const manifest = await this.manifest(id, job.postedBlock, job.manifestHash);
-      if (!manifest || (manifest.gpu && !this.hasGpu)) continue;
+      if (!manifest) continue;
+      if (!gpuFitsJob(manifest, this.hardware)) {
+        if (!this.unfit.has(id) && this.hardware.gpuCount > 0) {
+          log(`swarm: job ${id} asks for ${gpuNeedsText(manifest)}, which is not this machine — leaving it to others`);
+        }
+        this.unfit.add(id);
+        continue;
+      }
       if (this.docker && !this.imageReady(manifest.image)) continue;
 
       // Scan the job in windows, remembering where the last search stopped.
@@ -462,7 +475,7 @@ export class SwarmWorker {
       "--ulimit", "core=0", "--log-driver", "none",
     ];
     if (!this.config.swarmNetwork) args.push("--network", "none");
-    if (manifest.gpu) args.push(...gpuArgs(this.config.gpu));
+    if (jobNeedsGpu(manifest)) args.push(...gpuArgs(this.config.gpu));
     args.push(manifest.image, "sh", "-c", manifest.command);
 
     return new Promise((resolve) => {
