@@ -57,6 +57,10 @@ export default function App() {
   }, []);
 
   return (
+    // Full width, so anything drawn past the centred column (the dial behind the hero is wider than its
+    // plate) is cut at the window's edge instead of making the page scroll sideways. clip adds no scroll
+    // container, so sticky stages and smooth scrolling are unaffected.
+    <div className="overflow-x-clip">
     <div className="mx-auto flex min-h-screen max-w-[1040px] flex-col px-5 sm:px-8">
       <ErrorBoundary key="header">
       <header className="site-header flex flex-wrap items-center gap-x-10 gap-y-4 py-5">
@@ -116,6 +120,7 @@ export default function App() {
       <ErrorBoundary key="footer">
         <Caseback />
       </ErrorBoundary>
+    </div>
     </div>
   );
 }
